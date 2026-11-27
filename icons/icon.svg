@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#1F3A5F"/>
+  <text x="256" y="256" dy=".35em" text-anchor="middle"
+        font-family="-apple-system, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+        font-size="230" font-weight="700" letter-spacing="-8" fill="#F6F3EE">A5</text>
+  <rect x="176" y="372" width="160" height="14" rx="7" fill="#F6F3EE" opacity=".55"/>
+</svg>

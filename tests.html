@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A5 tests</title>
+<style>
+  body { font: 16px/1.5 -apple-system, system-ui, sans-serif; max-width: 640px; margin: 32px auto; padding: 0 20px; }
+  li { margin: 6px 0; } .pass { color: #2F6B4F; } .fail { color: #A3402F; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>A5 tests</h1>
+<p>Checks the progression rule and backups. Nothing here touches Bobby's saved data.</p>
+<ul id="out"></ul>
+<p id="sum"></p>
+
+<script src="js/store.js"></script>
+<script src="js/progression.js"></script>
+<script>
+/* Tiny test helpers */
+const out = document.getElementById('out');
+let passed = 0, failed = 0;
+function check(name, ok, detail) {
+  ok ? passed++ : failed++;
+  out.insertAdjacentHTML('beforeend', `<li class="${ok ? 'pass' : 'fail'}">${ok ? '✓' : '✗'} ${name}${ok ? '' : ' — ' + detail}</li>`);
+}
+
+/* Build a data object with some finished workouts.
+   log(day, {liftId: [[w, r], [w, r]]}) adds one workout. */
+function setup() {
+  const d = freshData();
+  let t = Date.UTC(2026, 0, 1);
+  d.log = (day, lifts) => {
+    t += 2 * 86400000;
+    d.workouts.push({
+      id: 'w' + t, day, startedAt: t, finishedAt: t + 3600000,
+      entries: Object.entries(lifts).map(([lift, sets]) => ({ lift, sets: sets.map(([w, r]) => ({ w, r })), skipped: false })),
+    });
+  };
+  return d;
+}
+
+/* 1. First workout uses the starting weight */
+{
+  const d = setup();
+  const t = Progression.target(d, 'flat');
+  check('First workout → starting weight (95 lb)', t.weight === 95 && t.status === 'first', JSON.stringify(t));
+}
+
+/* 2. Hit the range on both sets → +5 lb */
+{
+  const d = setup();
+  d.log(1, { flat: [[95, 8], [95, 6]] });
+  const t = Progression.target(d, 'flat');
+  check('Hit the range on both sets → +5 lb (100)', t.weight === 100 && t.status === 'earned', JSON.stringify(t));
+  check('Barbell per-side change shows +2.5 each side', t.up / 2 === 2.5, t.up);
+}
+
+/* 3. Missed the bottom of the range on one set → same weight */
+{
+  const d = setup();
+  d.log(1, { flat: [[95, 8], [95, 5]] });
+  const t = Progression.target(d, 'flat');
+  check('Missed on set 2 → same weight (95)', t.weight === 95 && t.status === 'hold' && !t.stuck, JSON.stringify(t));
+}
+
+/* 4. Three misses in a row at the same weight → suggestion; two → none */
+{
+  const d = setup();
+  d.log(1, { flat: [[110, 6], [110, 4]] });
+  d.log(1, { flat: [[110, 5], [110, 5]] });
+  const two = Progression.target(d, 'flat');
+  d.log(1, { flat: [[110, 6], [110, 5]] });
+  const three = Progression.target(d, 'flat');
+  check('Two misses → no suggestion yet', !two.stuck, JSON.stringify(two));
+  check('Three misses → suggest about 10% less (100 lb)', three.stuck && three.stuck.suggest === 100 && three.weight === 110, JSON.stringify(three));
+}
+
+/* 5. Bobby overrides the weight → next target builds on what he lifted */
+{
+  const d = setup();
+  d.log(1, { flat: [[95, 8], [95, 8]] });     // target next = 100
+  d.log(1, { flat: [[110, 6], [110, 6]] });   // he chose 110 instead
+  const t = Progression.target(d, 'flat');
+  check('Override: lifted 110 and hit → next is 115', t.weight === 115, JSON.stringify(t));
+  check('"Last time" is what he lifted (110), not the target', Progression.workWeight(t.last.sets) === 110, JSON.stringify(t.last));
+}
+
+/* 6. Shared lifts carry across days; flat and incline stay separate */
+{
+  const d = setup();
+  d.log(1, { squat: [[95, 10], [95, 8]], flat: [[95, 8], [95, 7]] });
+  const squatDay2 = Progression.target(d, 'squat');
+  const incline = Progression.target(d, 'incline');
+  check('Squat done on Day 1 → Day 2 squat target is 100', squatDay2.weight === 100, JSON.stringify(squatDay2));
+  check('Flat bench progress does not move incline (still 75 start)', incline.weight === 75 && incline.status === 'first', JSON.stringify(incline));
+  d.log(2, { incline: [[75, 12], [75, 10]] });
+  check('Incline progresses on its own (80); flat stays at 100', Progression.target(d, 'incline').weight === 80 && Progression.target(d, 'flat').weight === 100, '');
+}
+
+/* 7. A skipped exercise doesn't count as a miss */
+{
+  const d = setup();
+  d.log(1, { row: [[70, 10], [70, 9]] });
+  d.log(2, { row: [] });
+  const t = Progression.target(d, 'row');
+  check('Skipped exercise is ignored (row still goes to 75)', t.weight === 75, JSON.stringify(t));
+}
+
+/* 8. Only one set done → not earned */
+{
+  const d = setup();
+  d.log(1, { curl: [[50, 12]] });
+  check('Only one set logged → same weight', Progression.target(d, 'curl').weight === 50, '');
+}
+
+/* 9. Per-side load */
+check('Per-side load: 135 lb on a 45 lb bar = 45 each side', Progression.perSide(135, 45) === 45, Progression.perSide(135, 45));
+check('Per-side load: 50 lb curl = 2.5 each side', Progression.perSide(50, 45) === 2.5, Progression.perSide(50, 45));
+
+/* 10. Export then import gives back the same data */
+{
+  const d = setup();
+  d.log(1, { squat: [[95, 10], [95, 8]], flat: [[95, 8], [95, 7]] });
+  d.log(2, { squat: [[100, 9], [100, 8]], incline: [[75, 12], [75, 10]] });
+  delete d.log;
+  d.lifts.row.inc = 7.5;
+  d.settings.barWeight = 35;
+  d.active = { id: 'x', day: 1, startedAt: 1, index: 2, entries: [], rest: null, draft: null };
+  Store.data = d;                              // in memory only, never saved
+  const back = normalize(Store.parseBackup(Store.exportText()));
+  delete back.exportedAt;
+  check('Export → import round trip gives identical data', JSON.stringify(back) === JSON.stringify(normalize(d)), 'mismatch');
+  let threw = false;
+  try { Store.parseBackup('{"hello":1}'); } catch (e) { threw = true; }
+  check('Import refuses a file that isn’t an A5 backup', threw, '');
+}
+
+document.getElementById('sum').innerHTML = `<strong>${passed} passed, ${failed} failed</strong>`;
+document.title = failed ? `A5 tests: ${failed} FAILED` : `A5 tests: all ${passed} passed`;
+</script>
+</body>
+</html>
