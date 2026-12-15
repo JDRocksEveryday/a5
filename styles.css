@@ -248,6 +248,17 @@ main { animation: fade .35s var(--ease); }
 }
 .overlay.done .ring-time { color: var(--accent-ink); }
 .next { font-size: 19px; color: var(--ink-2); margin: 8px 0 26px; }
+/* Scrolls if the up-next card makes it taller than a small phone; margin:auto keeps it centred without cutting off the top. */
+.overlay { overflow-y: auto; align-items: flex-start; }
+.overlay .rest { margin: auto; padding: 16px 0; }
+.overlay:has(.up-next) .ring { width: min(56vw, 210px); margin: 10px auto 6px; }
+.overlay:has(.up-next) .ring-time { font-size: 56px; }
+.up-next { margin: 8px 0 20px; padding: 16px 18px; }
+.up-next .label { margin: 0 0 2px; }
+.up-next-name { margin: 0; font-size: 21px; font-weight: 600; }
+.up-next-w { margin: 2px 0; font-family: var(--font-display); font-size: 48px; font-weight: 700; letter-spacing: -.03em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.up-next-w .unit { font-size: 20px; font-weight: 600; color: var(--ink-2); margin-left: 4px; letter-spacing: 0; }
+.up-next .muted { margin: 4px 0 0; }
 .rest .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .rest .row .btn { margin: 0; min-height: 64px; }
 
@@ -268,6 +279,10 @@ main { animation: fade .35s var(--ease); }
 .sheet.open .sheet-card { transform: none; }
 .sheet-card h2 { margin: 0 0 4px; font-size: 24px; }
 .sheet-card > .btn:first-of-type { margin-top: 18px; }
+.paste {
+  width: 100%; margin: 6px 0 4px; padding: 12px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--bg); color: var(--ink); font: 14px/1.4 ui-monospace, Menlo, monospace; resize: vertical;
+}
 .edit-set { padding: 12px 0; border-top: 1px solid var(--line); }
 .edit-head { display: flex; justify-content: space-between; align-items: center; }
 

@@ -7,7 +7,7 @@
 
 // Bump this if the shape of the saved data ever changes, so old backups
 // can be upgraded instead of breaking.
-const DATA_VERSION = 1;
+const DATA_VERSION = 2;   // v2: squat rest changed from 3:00 to 2:00
 
 // Where the data is kept. Demo/preview mode uses a separate key so fake
 // history can never mix with Bobby's real workouts.
@@ -20,7 +20,7 @@ const STORAGE_KEY = DEMO ? 'a5.demo' : 'a5.data';
    bench have different ids, so they keep their own history.
    rest is in seconds. barbell:true means "show per-side plate load".      */
 const DEFAULT_LIFTS = {
-  squat:    { name: 'Barbell squat',          repMin: 6,  repMax: 10, rest: 180, start: 95, inc: 5, barbell: true },
+  squat:    { name: 'Barbell squat',          repMin: 6,  repMax: 10, rest: 120, start: 95, inc: 5, barbell: true },
   legcurl:  { name: 'Standing cable leg curl', repMin: 10, repMax: 15, rest: 90,  start: 15, inc: 5, perLeg: true },
   flat:     { name: 'Flat bench press',       repMin: 6,  repMax: 10, rest: 150, start: 95, inc: 5, barbell: true },
   incline:  { name: 'Incline bench press',    repMin: 8,  repMax: 12, rest: 150, start: 75, inc: 5, barbell: true },
@@ -64,6 +64,11 @@ function normalize(d) {
     out.lifts[id] = Object.assign({}, DEFAULT_LIFTS[id], (d.lifts || {})[id] || {});
   }
   out.workouts = Array.isArray(d.workouts) ? d.workouts : [];
+
+  // Upgrade from v1: the squat rest went from 3:00 to 2:00. Only change it
+  // if it's still the old default, so a rest Bobby set himself is kept.
+  if ((d.version || 1) < 2 && out.lifts.squat.rest === 180) out.lifts.squat.rest = 120;
+
   out.version = DATA_VERSION;
   return out;
 }

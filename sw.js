@@ -3,7 +3,7 @@
    Saves a copy of the app's files on the phone so A5 opens with no signal.
    When you change any file, bump VERSION so phones fetch the new copy.
    ========================================================================= */
-const VERSION = 'a5-v1';
+const VERSION = 'a5-v2';
 const FILES = [
   './',
   'index.html',

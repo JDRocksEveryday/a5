@@ -379,8 +379,9 @@ views.settings = () => {
         <p>Your workouts are saved only on this phone. Clearing Safari’s data or deleting the A5 icon can erase them. A backup is one small file you can keep in Files or text to Jen.</p>
         <p class="muted small">${d.lastBackup ? `Last backup: ${dateStr(d.lastBackup)} (${daysAgo(d.lastBackup)})` : 'No backup yet.'}</p>
         <button class="btn primary" data-act="export">Back up now</button>
-        <button class="btn ghost" data-act="import">Restore from a backup</button>
-        <input type="file" id="importFile" accept="application/json,.json" hidden>
+        <button class="btn ghost" data-act="import">Restore from a backup file</button>
+        <button class="btn link" data-act="paste-import">Paste a backup instead</button>
+        <input type="file" id="importFile" hidden>
       </section>
 
       <p class="label">Lifts</p>
@@ -429,11 +430,32 @@ function renderOverlay() {
   // If the rest ended a while ago (app was closed), just clear it quietly.
   if (Date.now() - a.rest.endsAt > 5000) { a.rest = null; save(); return renderOverlay(); }
 
+  const d = D();
   const e = a.entries[a.index];
-  const lift = D().lifts[e.lift];
-  const nextLine = a.rest.kind === 'legs' ? 'Other leg, same weight'
-    : e.sets.length === 0 ? `Up next: ${esc(lift.name)}`
-    : `Up next: Set ${e.sets.length + 1}`;
+  const lift = d.lifts[e.lift];
+  const bar = d.settings.barWeight;
+  const plates = w => lift.barbell ? `${fmtW(Progression.perSide(w, bar))} lb each side` : '';
+
+  /* What's next, so Bobby can set up the weight while he rests. */
+  let nextLine;
+  if (a.rest.kind === 'legs') {
+    nextLine = '<p class="next">Other leg, same weight</p>';
+  } else if (e.sets.length === 0) {
+    // A new exercise: show its name, today's weight, plates and last time.
+    const t = Progression.target(d, e.lift);
+    nextLine = `
+      <section class="card up-next">
+        <p class="label">Up next</p>
+        <p class="up-next-name">${esc(lift.name)}</p>
+        <p class="up-next-w">${fmtW(t.weight)}<span class="unit">lb</span></p>
+        ${lift.barbell ? `<p class="muted">${plates(t.weight)}${t.up ? ` · <strong class="up">+${fmtW(t.up / 2)} each side</strong>` : ''}</p>` : ''}
+        <p class="muted small">${SETS_PER_LIFT} × ${lift.repMin}–${lift.repMax}${lift.perLeg ? ' per leg' : ''} · last time ${t.last ? setsLine(t.last.sets) : '—'}</p>
+      </section>`;
+  } else {
+    // Same exercise, next set: same weight unless he changes it.
+    const w = a.draft && a.draft.index === a.index ? a.draft.w : e.sets[e.sets.length - 1].w;
+    nextLine = `<p class="next">Up next: Set ${e.sets.length + 1} · ${fmtW(w)} lb${lift.barbell ? ` · ${plates(w)}` : ''}</p>`;
+  }
 
   overlay.innerHTML = `
     <div class="rest">
@@ -446,7 +468,7 @@ function renderOverlay() {
         </svg>
         <div class="ring-time" id="ringTime" aria-live="polite"></div>
       </div>
-      <p class="next">${nextLine}</p>
+      ${nextLine}
       <div class="row">
         <button class="btn ghost" data-act="rest-add">+30 sec</button>
         <button class="btn primary" data-act="rest-skip">Skip</button>
@@ -742,33 +764,112 @@ actions.quick = el => {
   toast(el.checked ? 'Quick test on: rests are 5 seconds.' : 'Quick test off.');
 };
 
+function markBackedUp(msg) {
+  D().lastBackup = Date.now();
+  save(); render();
+  toast(msg || 'Backed up. Nice, Bobby.');
+}
+
+/* Back up now.
+   1st choice: the phone's share sheet with a .txt file (iPhones accept
+   plain text files everywhere; .json files are refused in some places).
+   If that isn't available or fails, show the Copy / Download sheet. */
 actions.export = async () => {
   const text = Store.exportText();
-  const name = `A5-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  const file = new File([text], name, { type: 'application/json' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: 'A5 backup' });
-    } else {
-      // Desktop browsers: download the file instead.
-      const url = URL.createObjectURL(file);
+  const name = `A5-backup-${new Date().toISOString().slice(0, 10)}.txt`;
+  const file = new File([text], name, { type: 'text/plain' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });   // no title: some iPhones refuse title + file
+      return markBackedUp();
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;  // he closed the share sheet
+      // anything else: fall through to the Copy / Download sheet
+    }
+  }
+  backupSheet(text, name);
+};
+
+/* The fallback: copy the backup to paste into a text or note, or download it. */
+function backupSheet(text, name) {
+  const el = $('#ask');
+  el.innerHTML = `
+    <div class="sheet-card">
+      <h2>Save your backup</h2>
+      <p class="muted">Tap <strong>Copy backup</strong>, then paste it into a text to Jen or a note. To restore it later, use <strong>Paste a backup</strong> in Settings.</p>
+      <button class="btn primary" data-bk="copy">Copy backup</button>
+      <button class="btn ghost" data-bk="download">Download as a file</button>
+      <button class="btn link" data-bk="close">Close</button>
+    </div>`;
+  el.classList.add('open');
+  el.onclick = async ev => {
+    const b = ev.target.closest('[data-bk]');
+    if (!b && ev.target !== el) return;
+    const what = b ? b.dataset.bk : 'close';
+    if (what === 'copy') {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (e) {
+        // Older phones: copy through a hidden text box instead.
+        const ta = Object.assign(document.createElement('textarea'), { value: text });
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;top:0;opacity:0';
+        document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+        const ok = document.execCommand('copy');
+        ta.remove();
+        if (!ok) return toast('Couldn’t copy. Try Download instead.');
+      }
+      closeAsk();
+      return markBackedUp('Copied. Now paste it into a text or a note.');
+    }
+    if (what === 'download') {
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
       const link = Object.assign(document.createElement('a'), { href: url, download: name });
       document.body.appendChild(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      closeAsk();
+      return markBackedUp();
     }
-    D().lastBackup = Date.now();
-    save(); render();
-    toast('Backed up. Nice, Bobby.');
-  } catch (err) {
-    if (err && err.name !== 'AbortError') toast('Backup didn’t finish. Try again.');
-  }
-};
+    closeAsk();
+  };
+}
+
+function closeAsk() {
+  const el = $('#ask');
+  el.classList.remove('open');
+  el.onclick = null;
+}
 
 actions.import = () => $('#importFile').click();
 
+/* Restore by pasting the text of a backup (the other half of Copy backup). */
+actions['paste-import'] = () => {
+  const el = $('#ask');
+  el.innerHTML = `
+    <div class="sheet-card">
+      <h2>Paste a backup</h2>
+      <p class="muted">Paste the whole backup text here.</p>
+      <textarea id="pasteBox" class="paste" rows="6" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+      <button class="btn primary" data-pi="go">Restore</button>
+      <button class="btn link" data-pi="close">Cancel</button>
+    </div>`;
+  el.classList.add('open');
+  el.onclick = ev => {
+    const b = ev.target.closest('[data-pi]');
+    if (!b && ev.target !== el) return;
+    const text = $('#pasteBox').value;
+    closeAsk();
+    if (b && b.dataset.pi === 'go') restoreText(text);
+  };
+};
+
 async function importFile(file) {
+  restoreText(await file.text());
+}
+
+async function restoreText(text) {
   try {
-    const d = Store.parseBackup(await file.text());
+    const d = Store.parseBackup(text.trim());
     const ok = await ask('Restore this backup?',
       `It has ${d.workouts.length} workout${d.workouts.length === 1 ? '' : 's'}. Everything on this phone now will be replaced.`, 'Restore');
     if (!ok) return;
