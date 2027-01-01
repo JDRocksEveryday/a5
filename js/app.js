@@ -48,7 +48,7 @@ function daysAgo(ms) {
 }
 function startOfDay(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
 
-function restSecs(lift) { return D().settings.quickTest ? 5 : lift.rest; }
+function restSecs(secs) { return D().settings.quickTest ? 5 : secs; }
 function legSecs() { return D().settings.quickTest ? 5 : 60; }
 
 /* "95 lb × 10, 9" (or "95×10, 90×8" if the two sets used different weights) */
@@ -57,6 +57,24 @@ function setsLine(sets) {
   if (ws.size === 1) return `${fmtW(sets[0].w)} lb × ${sets.map(s => s.r).join(', ')}`;
   return sets.map(s => `${fmtW(s.w)}×${s.r}`).join(', ') + ' lb';
 }
+
+/* 1 → "Workout A" */
+function dayLabel(day) { return DAYS[day].label; }
+
+/* "45 lb each side", for barbell lifts only */
+function platesLine(lift, w) {
+  return lift.barbell ? `${fmtW(Progression.perSide(w, Progression.barFor(D(), lift)))} lb each side` : '';
+}
+
+/* The lifts on the current screen: one, or two for a superset. */
+function currentScreen(a) {
+  const e = a.entries[a.index];
+  return screensOf(a.entries).find(sc => sc.includes(e));
+}
+const screenDone = sc => sc.every(e => e.sets.length >= SETS_PER_LIFT);
+
+/* Rest after this screen's set. A superset rests for the longer of its two. */
+function screenRest(sc) { return Math.max(...sc.map(e => D().lifts[e.lift].rest)); }
 
 function lastWorkout() {
   const w = D().workouts;
@@ -134,20 +152,21 @@ views.home = () => {
 
   let main;
   if (a) {
-    const done = a.entries.filter(e => e.sets.length >= SETS_PER_LIFT || e.skipped).length;
+    const screens = screensOf(a.entries);
+    const done = screens.filter(sc => sc.every(e => e.sets.length >= SETS_PER_LIFT || e.skipped)).length;
     main = `
       <p class="eyebrow">Welcome back, Bobby</p>
-      <h1 class="hero">Day ${a.day}</h1>
-      <p class="sub">${esc(DAYS[a.day].name)} · ${done} of ${a.entries.length} done</p>
+      <h1 class="hero">${dayLabel(a.day)}</h1>
+      <p class="sub">${esc(DAYS[a.day].name)} · ${done} of ${screens.length} done</p>
       <button class="btn primary big" data-act="resume">Pick up where you left off</button>
       <button class="btn link" data-act="discard">Discard this workout</button>`;
   } else {
     main = `
       <p class="eyebrow">Next up, Bobby</p>
-      <h1 class="hero">Day ${nd}</h1>
+      <h1 class="hero">${dayLabel(nd)}</h1>
       <p class="sub">${esc(DAYS[nd].name)}</p>
       <button class="btn primary big" data-act="start" data-day="${nd}">Start</button>
-      <button class="btn link" data-act="start" data-day="${other}">Do Day ${other} · ${esc(DAYS[other].name)} instead</button>`;
+      <button class="btn link" data-act="start" data-day="${other}">Do ${dayLabel(other)} · ${esc(DAYS[other].name)} instead</button>`;
   }
 
   return `
@@ -159,7 +178,7 @@ views.home = () => {
         </button>` : ''}
       <section class="card center">${main}</section>
       <p class="muted center last">${lw
-        ? `Last workout: ${dateStr(lw.finishedAt)} · Day ${lw.day} · ${daysAgo(lw.finishedAt)}`
+        ? `Last workout: ${dateStr(lw.finishedAt)} · ${dayLabel(lw.day)} · ${daysAgo(lw.finishedAt)}`
         : 'Your first workout. Let’s go.'}</p>
       <nav class="tiles">
         <button class="tile" data-act="go" data-view="history"><span class="ico">↗</span>History</button>
@@ -171,92 +190,141 @@ views.home = () => {
 /* ---------- One exercise ---------- */
 
 /* What's typed into the set logger right now. Saved with the workout so a
-   half-typed set survives closing the app. */
-function draftFor(a, e, t) {
-  const setNo = e.sets.length;
+   half-typed set survives closing the app. items has one entry for each lift
+   that still needs this set (two in a superset):
+   { index, setNo, items: { curl: { w, r }, pushdown: { w, r } } } */
+function draftFor(a, sc) {
+  const setNo = Math.min(...sc.map(e => e.sets.length));
   if (!a.draft || a.draft.index !== a.index || a.draft.setNo !== setNo) {
-    // Pre-fill weight: today's target, or the weight of the set he just did.
-    const w = setNo ? e.sets[setNo - 1].w : t.weight;
-    a.draft = { index: a.index, setNo, w, r: '' };
+    const items = {};
+    for (const e of sc) {
+      if (e.sets.length !== setNo) continue;    // already did this set
+      // Pre-fill weight: today's target, or the weight of the set he just did.
+      items[e.lift] = { w: setNo ? e.sets[setNo - 1].w : Progression.target(D(), e.lift).weight, r: '' };
+    }
+    a.draft = { index: a.index, setNo, items };
   }
   return a.draft;
 }
+const draftReady = dr => Object.values(dr.items).every(x => x.r !== '');
+
+const repRange = lift => `${lift.repMin}–${lift.repMax}${lift.perLeg ? ' per leg' : ''}`;
+
+/* "45 lb each side · +2.5 each side", or the lift's hint, or nothing */
+function weightDetail(lift, t) {
+  if (lift.barbell) return `<p class="muted">${platesLine(lift, t.weight)}${t.up ? ` · <strong class="up">+${fmtW(t.up / 2)} each side</strong>` : ''}</p>`;
+  return lift.hint ? `<p class="muted">${esc(lift.hint)}</p>` : '';
+}
+
+function targetNote(lift, t) {
+  if (t.status === 'first') return 'Starting weight. Bump it if it feels easy.';
+  if (t.status === 'earned') return `Up ${fmtW(lift.inc)} lb. You earned it, Bobby.`;
+  return 'Same weight. Let’s get those reps.';
+}
+
+function doneRows(e) {
+  return e.sets.map((s, i) => `<button class="set-row done" data-act="edit-current" data-lift="${e.lift}">
+        <span>Set ${i + 1}</span><span class="set-val">${fmtW(s.w)} lb × ${s.r}</span><span class="check">✓</span></button>`).join('');
+}
+
+function stuckCard(e, t) {
+  if (!t.stuck || e.sets.length >= SETS_PER_LIFT) return '';
+  return `
+        <section class="card soft">
+          <p>Three tough ones at ${fmtW(t.weight)} lb. Want to drop to ${fmtW(t.stuck.suggest)} lb and build back up?</p>
+          <button class="btn ghost" data-act="use-weight" data-lift="${e.lift}" data-w="${t.stuck.suggest}">Use ${fmtW(t.stuck.suggest)} lb today</button>
+        </section>`;
+}
+
+/* The weight and reps boxes for one lift. */
+function logFields(lift, id, x, small) {
+  const attrs = f => `data-f="${f}" data-lift="${id}"`;
+  const weight = stepper(fmtW(x.w), attrs('w'), { act: 'draft', decimal: true, small, label: `${lift.name}, weight in pounds` });
+  const reps = stepper(x.r, attrs('r'), { act: 'draft', small, placeholder: `${lift.repMin}–${lift.repMax}`, label: `${lift.name}, reps` });
+  const side = lift.barbell ? `<span class="per-side" id="perSide-${id}">${platesLine(lift, x.w)}</span>` : '';
+  if (small) {
+    return `
+        <div class="set-line"><span>lb</span>${weight}</div>
+        ${side}
+        <div class="set-line"><span>reps</span>${reps}</div>`;
+  }
+  return `
+        <div class="field"><span class="field-label">lb</span>${weight}${side}</div>
+        <div class="field"><span class="field-label">reps</span>${reps}</div>`;
+}
 
 views.workout = () => {
-  const d = D();
-  const a = d.active;
-  const e = a.entries[a.index];
-  const lift = d.lifts[e.lift];
-  const t = Progression.target(d, e.lift);
-  const done = e.sets.length >= SETS_PER_LIFT;
-  const isLast = a.index === a.entries.length - 1;
-  const dr = draftFor(a, e, t);
-
-  const range = `${lift.repMin}–${lift.repMax}${lift.perLeg ? ' per leg' : ''}`;
-
-  let note;
-  if (t.status === 'first') note = 'Starting weight. Bump it if it feels easy.';
-  else if (t.status === 'earned') note = `Up ${fmtW(lift.inc)} lb. You earned it, Bobby.`;
-  else note = 'Same weight. Let’s get those reps.';
-
-  const sets = [];
-  for (let i = 0; i < SETS_PER_LIFT; i++) {
-    if (i < e.sets.length) {
-      const s = e.sets[i];
-      sets.push(`<button class="set-row done" data-act="edit-current">
-        <span>Set ${i + 1}</span><span class="set-val">${fmtW(s.w)} lb × ${s.r}</span><span class="check">✓</span></button>`);
-    }
-  }
-
-  const logger = done ? `
-      <button class="btn primary big" data-act="next">${isLast ? 'Finish workout' : 'Next exercise →'}</button>` : `
-      <div class="logger card">
-        <p class="label">Set ${e.sets.length + 1} of ${SETS_PER_LIFT}</p>
-        <div class="field">
-          <span class="field-label">lb</span>
-          ${stepper(fmtW(dr.w), 'data-f="w"', { act: 'draft', decimal: true, label: 'Weight in pounds' })}
-          ${lift.barbell ? `<span class="per-side" id="perSide">${fmtW(Progression.perSide(dr.w, d.settings.barWeight))} each side</span>` : ''}
-        </div>
-        <div class="field">
-          <span class="field-label">reps</span>
-          ${stepper(dr.r, 'data-f="r"', { act: 'draft', placeholder: `${lift.repMin}–${lift.repMax}`, label: 'Reps' })}
-        </div>
-        <button class="btn primary big" id="doneBtn" data-act="done" ${dr.r === '' ? 'disabled' : ''}>Done</button>
-        ${lift.perLeg ? `<button class="btn ghost" data-act="legs">Switch legs · ${Timer.fmt(legSecs())}</button>` : ''}
-      </div>`;
+  const a = D().active;
+  const screens = screensOf(a.entries);
+  const pos = screens.findIndex(x => x.includes(a.entries[a.index]));
+  const sc = screens[pos];
+  const done = screenDone(sc);
+  const dr = done ? null : draftFor(a, sc);
+  const nextBtn = `<button class="btn primary big" data-act="next">${pos === screens.length - 1 ? 'Finish workout' : 'Next exercise →'}</button>`;
+  const doneBtn = done ? nextBtn : `<button class="btn primary big" id="doneBtn" data-act="done" ${draftReady(dr) ? '' : 'disabled'}>Done</button>`;
 
   return `
     <div class="wrap workout">
       <header class="topbar">
-        <button class="btn link" data-act="back">‹ ${a.index === 0 ? 'Home' : 'Back'}</button>
-        <span class="muted">${a.index + 1} of ${a.entries.length} · Day ${a.day}</span>
+        <button class="btn link" data-act="back">‹ ${pos === 0 ? 'Home' : 'Back'}</button>
+        <span class="muted">${pos + 1} of ${screens.length} · ${dayLabel(a.day)}</span>
         <button class="btn link" data-act="skip">Skip</button>
       </header>
-      <div class="progress"><span style="width:${(a.index / a.entries.length) * 100}%"></span></div>
+      <div class="progress"><span style="width:${(pos / screens.length) * 100}%"></span></div>
+      ${sc.length > 1 ? supersetBody(sc, dr, doneBtn) : singleBody(sc[0], dr, doneBtn)}
+      <button class="btn link end" data-act="end">End workout</button>
+    </div>`;
+};
 
+/* One lift on the screen. */
+function singleBody(e, dr, doneBtn) {
+  const lift = D().lifts[e.lift];
+  const t = Progression.target(D(), e.lift);
+  return `
       <h1 class="lift-name">${esc(lift.name)}</h1>
-      <p class="muted">${SETS_PER_LIFT} × ${range} · rest ${Timer.fmt(lift.rest)}</p>
+      <p class="muted">${SETS_PER_LIFT} × ${repRange(lift)} · rest ${Timer.fmt(lift.rest)}</p>
 
       <section class="card target">
         <p class="label">Today</p>
         <p class="big-num">${fmtW(t.weight)}<span class="unit">lb</span></p>
-        ${lift.barbell ? `<p class="muted">${fmtW(Progression.perSide(t.weight, d.settings.barWeight))} lb each side${t.up ? ` · <strong class="up">+${fmtW(t.up / 2)} each side</strong>` : ''}</p>` : ''}
-        <p class="note ${t.status}">${note}</p>
+        ${weightDetail(lift, t)}
+        <p class="note ${t.status}">${targetNote(lift, t)}</p>
         <p class="lasttime"><span class="muted">Last time</span> ${t.last ? setsLine(t.last.sets) : '—'}</p>
       </section>
 
-      ${t.stuck && !done ? `
-        <section class="card soft">
-          <p>Three tough ones at ${fmtW(t.weight)} lb. Want to drop to ${fmtW(t.stuck.suggest)} lb and build back up?</p>
-          <button class="btn ghost" data-act="use-weight" data-w="${t.stuck.suggest}">Use ${fmtW(t.stuck.suggest)} lb today</button>
-        </section>` : ''}
+      ${stuckCard(e, t)}
+      <div class="sets">${doneRows(e)}</div>
+      ${dr ? `
+      <div class="logger card">
+        <p class="label">Set ${dr.setNo + 1} of ${SETS_PER_LIFT}</p>
+        ${logFields(lift, e.lift, dr.items[e.lift])}
+        ${doneBtn}
+        ${lift.perLeg ? `<button class="btn ghost" data-act="legs">Switch legs · ${Timer.fmt(legSecs())}</button>` : ''}
+      </div>` : doneBtn}`;
+}
 
-      <div class="sets">${sets.join('')}</div>
-      ${logger}
-
-      <button class="btn link end" data-act="end">End workout</button>
-    </div>`;
-};
+/* Two lifts back to back, with one Done for both. */
+function supersetBody(sc, dr, doneBtn) {
+  const cards = sc.map(e => {
+    const lift = D().lifts[e.lift];
+    const t = Progression.target(D(), e.lift);
+    const x = dr && dr.items[e.lift];
+    return `
+      <section class="card ss-card">
+        <div class="ss-head"><h2>${esc(lift.name)}</h2><p class="ss-w">${fmtW(t.weight)}<span class="unit">lb</span></p></div>
+        <p class="muted small">${repRange(lift)} reps · last time ${t.last ? setsLine(t.last.sets) : '—'}</p>
+        <p class="note small ${t.status}">${targetNote(lift, t)}</p>
+        ${stuckCard(e, t)}
+        <div class="sets">${doneRows(e)}</div>
+        ${x ? logFields(lift, e.lift, x, true) : ''}
+      </section>`;
+  }).join('');
+  return `
+      <h1 class="lift-name">Superset</h1>
+      <p class="muted">${dr ? `Set ${dr.setNo + 1} of ${SETS_PER_LIFT}` : `${SETS_PER_LIFT} sets done`} · do both, then rest ${Timer.fmt(screenRest(sc))}</p>
+      ${cards}
+      ${doneBtn}`;
+}
 
 /* ---------- Finish ---------- */
 views.finish = () => {
@@ -270,7 +338,7 @@ views.finish = () => {
   const rest = f.results.filter(r => !(r.kind === 'up' || r.kind === 'reps'));
   const row = r => `<li><span>${esc(d.lifts[r.lift].name)}</span><span class="${r.kind === 'up' || r.kind === 'reps' ? 'up' : 'muted'}">${r.text}</span></li>`;
 
-  const next = DAYS[nd].lifts.map(id => {
+  const next = DAYS[nd].lifts.flat().map(id => {
     const t = Progression.target(d, id);
     return `<li><span>${esc(d.lifts[id].name)}</span><span>${fmtW(t.weight)} lb${t.up ? ' <span class="up">↑</span>' : ''}</span></li>`;
   }).join('');
@@ -280,17 +348,19 @@ views.finish = () => {
       <section class="center pad">
         <div class="seal">✓</div>
         <h1 class="hero">Nice work, Bobby.</h1>
-        <p class="sub">Day ${w ? w.day : ''} · ${mins} min · ${f.results.length} lifts</p>
+        <p class="sub">${w ? dayLabel(w.day) : ''} · ${mins} min · ${f.results.length} lifts</p>
       </section>
       ${ups.length ? `<section class="card"><p class="label">Went up</p><ul class="list">${ups.map(row).join('')}</ul></section>` : ''}
       ${rest.length ? `<section class="card"><p class="label">${ups.length ? 'Held steady' : 'Today'}</p><ul class="list">${rest.map(row).join('')}</ul></section>` : ''}
-      <section class="card"><p class="label">Next time · Day ${nd} · ${esc(DAYS[nd].name)}</p><ul class="list">${next}</ul></section>
+      <section class="card"><p class="label">Next time · ${dayLabel(nd)} · ${esc(DAYS[nd].name)}</p><ul class="list">${next}</ul></section>
       <button class="btn primary big" data-act="go" data-view="home">Done</button>
     </div>`;
 };
 
 /* ---------- History: list of lifts ---------- */
-const LIFT_ORDER = ['squat', 'legcurl', 'flat', 'incline', 'pulldown', 'row', 'pushdown', 'curl'];
+const LIFT_ORDER = ['squat', 'flat', 'incline', 'pulldown', 'row', 'landmine', 'curl', 'pushdown', 'deadlift', 'legcurl'];
+// Settings shows only the lifts in his workouts. The leg curl is History only.
+const SETTINGS_ORDER = LIFT_ORDER.filter(id => Object.values(DAYS).some(day => day.lifts.flat().includes(id)));
 
 views.history = () => {
   const d = D();
@@ -342,7 +412,7 @@ views.lift = () => {
   const h = Progression.history(d, id);
   const rows = h.slice().reverse().map(x => `
     <button class="list-btn" data-act="edit-history" data-wid="${x.workoutId}">
-      <span><strong>${dateStr(x.date)}</strong><br><span class="muted small">Day ${x.day}</span></span>
+      <span><strong>${dateStr(x.date)}</strong><br><span class="muted small">${dayLabel(x.day)}</span></span>
       <span class="right">${setsLine(x.sets)}</span></button>`).join('');
 
   return `
@@ -358,7 +428,7 @@ views.lift = () => {
 /* ---------- Settings ---------- */
 views.settings = () => {
   const d = D();
-  const lifts = LIFT_ORDER.map(id => {
+  const lifts = SETTINGS_ORDER.map(id => {
     const L = d.lifts[id];
     return `
       <section class="card">
@@ -390,7 +460,7 @@ views.settings = () => {
 
       <p class="label">Gym</p>
       <section class="card">
-        <div class="set-line"><span>Barbell weight</span>${stepper(fmtW(d.settings.barWeight), 'data-f="barWeight"', { act: 'setting', decimal: true, small: true, label: 'Barbell weight' })}</div>
+        <div class="set-line"><span>Barbell weight<br><span class="muted small">The trap bar is always ${DEFAULT_LIFTS.deadlift.bar} lb</span></span>${stepper(fmtW(d.settings.barWeight), 'data-f="barWeight"', { act: 'setting', decimal: true, small: true, label: 'Barbell weight' })}</div>
         <label class="set-line toggle"><span>Quick test<br><span class="muted small">Every rest timer runs 5 seconds</span></span>
           <input type="checkbox" data-act="quick" ${d.settings.quickTest ? 'checked' : ''}></label>
       </section>
@@ -431,30 +501,35 @@ function renderOverlay() {
   if (Date.now() - a.rest.endsAt > 5000) { a.rest = null; save(); return renderOverlay(); }
 
   const d = D();
-  const e = a.entries[a.index];
-  const lift = d.lifts[e.lift];
-  const bar = d.settings.barWeight;
-  const plates = w => lift.barbell ? `${fmtW(Progression.perSide(w, bar))} lb each side` : '';
+  const sc = currentScreen(a);
 
   /* What's next, so Bobby can set up the weight while he rests. */
   let nextLine;
   if (a.rest.kind === 'legs') {
     nextLine = '<p class="next">Other leg, same weight</p>';
-  } else if (e.sets.length === 0) {
+  } else if (sc.every(e => e.sets.length === 0)) {
     // A new exercise: show its name, today's weight, plates and last time.
-    const t = Progression.target(d, e.lift);
     nextLine = `
-      <section class="card up-next">
-        <p class="label">Up next</p>
+      <section class="card up-next ${sc.length > 1 ? 'two' : ''}">
+        <p class="label">Up next${sc.length > 1 ? ' · Superset' : ''}</p>
+        ${sc.map(e => {
+          const lift = d.lifts[e.lift];
+          const t = Progression.target(d, e.lift);
+          return `
         <p class="up-next-name">${esc(lift.name)}</p>
         <p class="up-next-w">${fmtW(t.weight)}<span class="unit">lb</span></p>
-        ${lift.barbell ? `<p class="muted">${plates(t.weight)}${t.up ? ` · <strong class="up">+${fmtW(t.up / 2)} each side</strong>` : ''}</p>` : ''}
-        <p class="muted small">${SETS_PER_LIFT} × ${lift.repMin}–${lift.repMax}${lift.perLeg ? ' per leg' : ''} · last time ${t.last ? setsLine(t.last.sets) : '—'}</p>
+        ${weightDetail(lift, t)}
+        <p class="muted small">${SETS_PER_LIFT} × ${repRange(lift)} · last time ${t.last ? setsLine(t.last.sets) : '—'}</p>`;
+        }).join('')}
       </section>`;
   } else {
     // Same exercise, next set: same weight unless he changes it.
-    const w = a.draft && a.draft.index === a.index ? a.draft.w : e.sets[e.sets.length - 1].w;
-    nextLine = `<p class="next">Up next: Set ${e.sets.length + 1} · ${fmtW(w)} lb${lift.barbell ? ` · ${plates(w)}` : ''}</p>`;
+    const dr = draftFor(a, sc);
+    const lines = Object.entries(dr.items).map(([id, x]) => {
+      const lift = d.lifts[id];
+      return `${sc.length > 1 ? `${esc(lift.name)} · ` : ''}${fmtW(x.w)} lb${lift.barbell ? ` · ${platesLine(lift, x.w)}` : ''}`;
+    });
+    nextLine = `<p class="next">Up next: Set ${dr.setNo + 1}${sc.length > 1 ? '<br>' : ' · '}${lines.join('<br>')}</p>`;
   }
 
   overlay.innerHTML = `
@@ -547,7 +622,7 @@ actions.start = el => {
     day,
     startedAt: Date.now(),
     index: 0,
-    entries: DAYS[day].lifts.map(lift => ({ lift, sets: [], skipped: false })),
+    entries: newEntries(day),
     rest: null,
     draft: null,
   };
@@ -575,41 +650,42 @@ actions.end = async () => {
 /* ---------- Logging a set ---------- */
 actions.draft = el => {
   const a = D().active;
-  const lift = D().lifts[a.entries[a.index].lift];
+  const lift = D().lifts[el.dataset.lift];
+  const x = a.draft.items[el.dataset.lift];
   const dir = Number(el.dataset.dir);
   if (el.dataset.f === 'w') {
-    a.draft.w = Math.max(0, Math.round((Number(a.draft.w) + dir * lift.inc) * 10) / 10);
+    x.w = Math.max(0, Math.round((Number(x.w) + dir * lift.inc) * 10) / 10);
   } else {
-    a.draft.r = a.draft.r === '' ? lift.repMin : Math.max(0, Number(a.draft.r) + dir);
+    x.r = x.r === '' ? lift.repMin : Math.max(0, Number(x.r) + dir);
   }
   save(); render();
 };
 
 actions['use-weight'] = el => {
-  const a = D().active;
-  a.draft.w = Number(el.dataset.w);
+  const x = D().active.draft.items[el.dataset.lift];
+  if (!x) return;
+  x.w = Number(el.dataset.w);
   save(); render();
-  toast(`${fmtW(a.draft.w)} lb today. Build it back up, Bobby.`);
+  toast(`${fmtW(x.w)} lb today. Build it back up, Bobby.`);
 };
 
+/* Done logs the set for every lift on the screen (both, in a superset). */
 actions.done = () => {
-  const d = D(), a = d.active;
-  const e = a.entries[a.index];
-  const lift = d.lifts[e.lift];
-  const r = parseInt(a.draft.r, 10);
-  const w = parseFloat(a.draft.w);
-  if (!(r >= 0) || !(w >= 0)) return;
+  const a = D().active;
+  const sc = currentScreen(a);
+  const sets = Object.entries(a.draft.items).map(([lift, x]) => ({ lift, w: parseFloat(x.w), r: parseInt(x.r, 10) }));
+  if (!sets.every(s => s.r >= 0 && s.w >= 0)) return;
 
   Sound.unlock();
-  e.sets.push({ w, r });
+  for (const { lift, w, r } of sets) sc.find(e => e.lift === lift).sets.push({ w, r });
   a.draft = null;
 
-  const lastSet = e.sets.length >= SETS_PER_LIFT;
-  const lastEx = a.index === a.entries.length - 1;
-  if (lastSet && lastEx) return finishWorkout();
+  const nextIndex = a.index + sc.length;
+  const finished = screenDone(sc);
+  if (finished && nextIndex >= a.entries.length) return finishWorkout();
 
-  startRest(restSecs(lift), 'rest');
-  if (lastSet) a.index += 1;      // on to the next exercise while he rests
+  startRest(restSecs(screenRest(sc)), 'rest');
+  if (finished) a.index = nextIndex;      // on to the next exercise while he rests
   save();
   render(true);
 };
@@ -628,20 +704,23 @@ actions['rest-skip'] = () => { D().active.rest = null; save(); render(); };
 /* ---------- Moving between exercises ---------- */
 actions.next = () => {
   const a = D().active;
-  if (a.index >= a.entries.length - 1) return finishWorkout();
-  a.index += 1; a.rest = null; save(); render(true);
+  const nextIndex = a.index + currentScreen(a).length;
+  if (nextIndex >= a.entries.length) return finishWorkout();
+  a.index = nextIndex; a.rest = null; save(); render(true);
 };
 
 actions.back = () => {
   const a = D().active;
   a.rest = null;
   if (a.index === 0) { save(); Awake.off(); return go('home'); }
-  a.index -= 1; save(); render(true);
+  a.index -= 1;
+  a.index = a.entries.indexOf(currentScreen(a)[0]);   // first lift of that screen
+  save(); render(true);
 };
 
 actions.skip = () => {
   const a = D().active;
-  a.entries[a.index].skipped = true;
+  currentScreen(a).forEach(e => { e.skipped = true; });
   a.rest = null;
   actions.next();
 };
@@ -689,13 +768,12 @@ actions['open-lift'] = el => { ui.liftId = el.dataset.lift; go('lift'); };
 actions['edit-history'] = el => {
   const w = D().workouts.find(x => x.id === el.dataset.wid);
   const e = w.entries.find(x => x.lift === ui.liftId);
-  ui.sheet = { mode: 'history', workoutId: w.id, lift: e.lift, sets: e.sets.map(s => ({ ...s })), title: `${dateStr(w.finishedAt)} · Day ${w.day}` };
+  ui.sheet = { mode: 'history', workoutId: w.id, lift: e.lift, sets: e.sets.map(s => ({ ...s })), title: `${dateStr(w.finishedAt)} · ${dayLabel(w.day)}` };
   renderSheet();
 };
 
-actions['edit-current'] = () => {
-  const a = D().active;
-  const e = a.entries[a.index];
+actions['edit-current'] = el => {
+  const e = currentScreen(D().active).find(x => x.lift === el.dataset.lift);
   ui.sheet = { mode: 'current', lift: e.lift, sets: e.sets.map(s => ({ ...s })), title: 'Today' };
   renderSheet();
 };
@@ -721,7 +799,7 @@ actions['sh-save'] = () => {
     e.skipped = !s.sets.length;
   } else {
     const a = D().active;
-    a.entries[a.index].sets = s.sets;
+    currentScreen(a).find(x => x.lift === s.lift).sets = s.sets;
     a.draft = null;
   }
   save();
@@ -917,14 +995,19 @@ function typedNumber(el, finished) {
 
   if (act === 'draft') {
     const a = d.active;
-    if (f === 'r') a.draft.r = raw === '' || isNaN(n) ? '' : Math.max(0, Math.round(n));
-    else if (!isNaN(n)) a.draft.w = Math.max(0, n);
+    const id = el.dataset.lift;
+    const x = a && a.draft && a.draft.items[id];
+    if (!x) return;
+    if (f === 'r') x.r = raw === '' || isNaN(n) ? '' : Math.max(0, Math.round(n));
+    else if (!isNaN(n)) x.w = Math.max(0, n);
     save();
     const btn = $('#doneBtn');
-    if (btn) btn.disabled = a.draft.r === '';
-    const ps = $('#perSide');
-    if (ps) ps.textContent = `${fmtW(Progression.perSide(a.draft.w, d.settings.barWeight))} each side`;
-    if (finished) render();
+    if (btn) btn.disabled = !draftReady(a.draft);
+    const ps = $(`#perSide-${id}`);
+    if (ps) ps.textContent = platesLine(d.lifts[id], x.w);
+    // Tidy the box in place. Redrawing the screen here would close the keyboard
+    // when he taps from one box to the next.
+    if (finished) el.value = f === 'r' ? x.r : fmtW(x.w);
   } else if (act === 'sh-step') {
     if (!isNaN(n)) ui.sheet.sets[Number(el.dataset.i)][f] = f === 'r' ? Math.round(n) : n;
     if (finished) renderSheet();
@@ -969,7 +1052,7 @@ function seedDemo() {
   let day = 1;
   for (let i = 0; i < N; i++) {
     const start = startOfDay(Date.now() - (N - i) * 2.5 * DAY_MS) + 17.5 * 3600000;
-    const entries = DAYS[day].lifts.map(id => {
+    const entries = DAYS[day].lifts.flat().map(id => {
       const L = d.lifts[id];
       const t = Progression.target(d, id);
       const hit = id === 'flat' ? t.weight < 110 : rnd() < 0.7;

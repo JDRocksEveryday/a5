@@ -62,7 +62,7 @@ const Progression = {
     const recent = hist.slice(-3);
     if (recent.length === 3 &&
         recent.every(h => this.workWeight(h.sets) === lastW && !this.earned(h.sets, lift))) {
-      stuck = { suggest: this.roundTo(lastW * 0.9, lift.inc, lift.barbell ? data.settings.barWeight : 0) };
+      stuck = { suggest: this.roundTo(lastW * 0.9, lift.inc, lift.barbell ? this.barFor(data, lift) : 0) };
     }
     return { weight: lastW, last, status: 'hold', up: 0, stuck };
   },
@@ -71,6 +71,11 @@ const Progression = {
   roundTo(w, inc, floor) {
     const r = Math.round(w / inc) * inc;
     return Math.max(r, floor || inc);
+  },
+
+  /* The bar's own weight: the trap bar has its own, the rest use the setting. */
+  barFor(data, lift) {
+    return lift.bar || data.settings.barWeight;
   },
 
   /* Plate load per side for a barbell lift. */
