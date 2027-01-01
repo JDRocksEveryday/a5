@@ -42,5 +42,5 @@ Then delete that test workout (History › the lift › the workout › Delete t
 
 If a file changes:
 1. In the repository, click **Add file › Upload files** and drag in the changed file. It replaces the old one.
-2. Also open `sw.js` and change `a5-v1` to `a5-v2` (then `v3`, and so on), and upload that file too. This tells phones to fetch the new version.
+2. Also open `sw.js` and raise the version by one (`a5-v3` becomes `a5-v4`, and so on), and upload that file too. This tells phones to fetch the new version.
 3. Bobby may need to close and reopen A5 once or twice before the update shows up.
