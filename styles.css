@@ -172,6 +172,19 @@ main { animation: fade .35s var(--ease); }
 .per-side { display: block; text-align: center; font-size: 15px; color: var(--ink-2); margin-top: 4px; }
 .end { margin: 24px auto 0; color: var(--ink-2) !important; }
 
+/* ---------- Superset (two lifts on one screen) ---------- */
+.ss-card { padding: 16px 18px; }
+.ss-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ss-head h2 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.2; }
+.ss-w { margin: 0; font-family: var(--font-display); font-size: 34px; font-weight: 700; letter-spacing: -.03em; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ss-w .unit { font-size: 16px; font-weight: 600; color: var(--ink-2); margin-left: 3px; letter-spacing: 0; }
+.ss-card p.small { margin: 4px 0 0; }
+.ss-card .note.small { font-size: 15px; }
+.ss-card .sets { margin-top: 10px; }
+.ss-card .set-line { padding: 4px 0; color: var(--ink-2); }
+.ss-card .set-line .num { color: var(--ink); }
+.ss-card .per-side { margin: 0; text-align: right; }
+
 /* ---------- Steppers ---------- */
 .stepper { display: grid; grid-template-columns: 72px 1fr 72px; align-items: center; gap: 10px; }
 .step {
@@ -191,6 +204,7 @@ main { animation: fade .35s var(--ease); }
 .stepper.small { grid-template-columns: 56px 92px 56px; gap: 6px; }
 .stepper.small .step { height: 56px; border-radius: 16px; font-size: 26px; }
 .stepper.small .num { height: 56px; font-size: 22px; font-weight: 600; }
+.stepper.small .num::placeholder { font-size: 20px; }
 
 /* ---------- Lists (History, Finish) ---------- */
 .list { list-style: none; margin: 0; padding: 0; }
@@ -259,6 +273,8 @@ main { animation: fade .35s var(--ease); }
 .up-next-w { margin: 2px 0; font-family: var(--font-display); font-size: 48px; font-weight: 700; letter-spacing: -.03em; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .up-next-w .unit { font-size: 20px; font-weight: 600; color: var(--ink-2); margin-left: 4px; letter-spacing: 0; }
 .up-next .muted { margin: 4px 0 0; }
+.up-next.two .up-next-w { font-size: 34px; }
+.up-next.two .up-next-name:not(:first-of-type) { margin-top: 12px; }
 .rest .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .rest .row .btn { margin: 0; min-height: 64px; }
 
